@@ -32,6 +32,7 @@ import * as readline from 'node:readline';
 import type { TrackEvent } from './core/tracker.js';
 import {
   computeActualInputEffWithCacheTier,
+  computeThreadDeltaSavings,
   computeBaselineInputEffWithCacheTier,
   deriveBaselineWarmth,
   type BaselineWarmthPrev,
@@ -224,6 +225,13 @@ export async function aggregateSessions(
       const tokensSaved = baselineEff - actualEff;
       s.tokensSavedEst += Math.round(tokensSaved);
       s.charsSaved += Math.round(tokensSaved * 4);
+    }
+    const delta = ev.compressed === true
+      ? computeThreadDeltaSavings(baseline, ev.thread_forwarded_tokens, inp, cc, cc5m, cc1h)
+      : undefined;
+    if (delta) {
+      s.tokensSavedEst += Math.round(delta.savedInputEff);
+      s.charsSaved += Math.round(delta.savedInputEff * 4);
     }
     // Record this completed row's prefix for later warmth/split decisions.
     // Carry prior cacheable when this row had no probe.

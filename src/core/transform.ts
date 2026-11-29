@@ -819,6 +819,9 @@ export interface TransformInfo {
   baselineProbeError?: string;
   /** Request was a server-side thread continuation (`thread.type === "continue"`). */
   threadContinue?: boolean;
+  /** count_tokens of the transformed delta, probed only on compressed thread
+   *  continues. Pairs with baselineTokens (the original delta). */
+  threadForwardedTokens?: number;
 }
 
 // --- helpers ---------------------------------------------------------------

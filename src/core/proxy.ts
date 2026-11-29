@@ -1777,6 +1777,8 @@ let responseContentType: string | undefined;
             info.baselineProbeStatus = 'ok';
           }
           if (threadContinue) info.threadContinue = true;
+          const forwarded = await threadForwardedPromise?.catch(() => null);
+          if (typeof forwarded === 'number') info.threadForwardedTokens = forwarded;
         }
         // The Messages compatibility response exposes Anthropic's disjoint
         // usage buckets to the client. Dashboard accounting still needs the
@@ -1876,6 +1878,7 @@ let responseContentType: string | undefined;
     let deferredGoogleBaseline: { url: string; body: Uint8Array; headers: Headers; model: string } | undefined;
     // bills the server-held thread too, so the pair is not a counterfactual.
     let threadContinue = false;
+    let threadForwardedPromise: Promise<number | null> | undefined;
     let responsesStreaming = false;
 
     if (bypass && isOpenAIResponsesWire
@@ -2103,6 +2106,14 @@ let responseContentType: string | undefined;
             baselinePromise = countTokensUpstream(ctUrl, ctBody, ctHeaders, (reason) => {
               baselineProbeError = reason;
             });
+            // A thread delta cannot be compared with full-thread usage, so also
+            // count what is actually forwarded and compare delta with delta.
+            if (threadContinue && info?.compressed && reqBodyBytes) {
+              const forwardedBody = buildBaselineCountTokensBody(reqBodyBytes);
+              if (forwardedBody) {
+                threadForwardedPromise = countTokensUpstream(ctUrl, forwardedBody, new Headers(ctHeaders));
+              }
+            }
             // Null = no markers → cacheable=0 by definition, no probe needed.
             const ctCacheableBody = buildCacheablePrefixCountTokensBody(bodyIn);
             if (ctCacheableBody) {
