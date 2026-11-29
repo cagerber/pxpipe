@@ -150,6 +150,9 @@ export interface RecentRow {
    *  ring (the id stays on the row but no longer fetches). */
   img_id?: number;
   img_ids?: number[];
+  /** Server-side thread continuation: the body was a delta, so nothing in
+   *  the server-held history could be imaged. Drives the dashboard warning. */
+  thread_continue?: boolean;
 }
 
 /** Aggregate over the whole session. Reset on process restart unless
@@ -1019,6 +1022,7 @@ export class DashboardState {
         creditSaving ? round1(baselineInputEff - actualInputEff) : undefined,
       img_id: imgId,
       img_ids: imgIds,
+      thread_continue: info?.threadContinue ? true : undefined,
     };
     this.recent.push(row);
     if (this.recent.length > RECENT_CAP) this.recent.splice(0, this.recent.length - RECENT_CAP);
@@ -1259,6 +1263,7 @@ export class DashboardState {
           creditSaving ? round1(baselineInputEff - actualInputEff) : undefined,
         img_id: imgId,
         img_ids: imgId !== undefined ? [imgId] : undefined,
+        thread_continue: t.thread_continue ? true : undefined,
       };
       this.recent.push(row);
     }

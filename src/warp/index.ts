@@ -23,6 +23,7 @@ import { CertificateAuthority } from './ca.js';
 import { createWarpHandlers } from './connect.js';
 import { isRunnable } from './resolve.js';
 import { parseRoute, routeDestination, type Route } from './route.js';
+import { keepInheritedStdoutBlocking } from './stdout.js';
 
 export interface WarpRuntimeOptions {
   /** Port the pxpipe proxy is already serving on: where matches are sent. */
@@ -66,6 +67,7 @@ export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {
     ...defaultRoutes(port),
   ];
   const ca = CertificateAuthority.loadOrCreate(join(homedir(), '.pxpipe'));
+  const stdoutIsTerminal = keepInheritedStdoutBlocking();
 
   const handlers = createWarpHandlers({
     routes,
@@ -76,7 +78,7 @@ export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {
     // silent when a human is looking at the agent. events.jsonl records the
     // request either way.
     onDivert: (host, path, target) => {
-      if (!process.stdout.isTTY) console.error(`[pxpipe] warp: ${host}${path} → ${target}`);
+      if (!stdoutIsTerminal) console.error(`[pxpipe] warp: ${host}${path} → ${target}`);
     },
   });
 
@@ -162,6 +164,12 @@ export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {
     // previous non-warp session.
     delete env.ANTHROPIC_BASE_URL;
     delete env.ANTHROPIC_UNIX_SOCKET;
+    // Claude Code >= 2.1.281 keeps the conversation in a server-side Message
+    // Thread on first-party sessions and sends only a delta
+    // (`thread: {type: "continue"}`). pxpipe never sees that history, so it
+    // cannot image it. Hiding ANTHROPIC_BASE_URL is exactly what leaves threads
+    // on under warp, so turn them off here. An explicit user value wins.
+    env.CLAUDE_CODE_TETHER_LIVE ??= '0';
     env.HTTP_PROXY = proxyUrl;
     env.http_proxy = proxyUrl;
     env.HTTPS_PROXY = proxyUrl;
