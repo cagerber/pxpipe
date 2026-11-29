@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { renderModelsFragment } from '../src/dashboard/fragments.js';
+import { DEFAULT_MODEL_BASES } from '../src/core/applicability.js';
 
 describe('renderModelsFragment hx-vals escaping', () => {
   it('escapes crafted model ids so they cannot break out of the attribute', () => {
@@ -22,5 +23,16 @@ describe('renderModelsFragment hx-vals escaping', () => {
     // the browser decodes back to valid JSON before htmx reads them).
     const ok = renderModelsFragment(['claude-fable-5'], [], true);
     expect(ok).toContain('&quot;model&quot;:&quot;claude-fable-5&quot;');
+  });
+});
+
+describe('renderModelsFragment catalog', () => {
+  it('offers Grok 4.7 as an opt-in button that is off by default', () => {
+    const html = renderModelsFragment([...DEFAULT_MODEL_BASES], [], true);
+
+    // Off: no `on` class or tick, and clicking it would turn it on.
+    expect(html).toMatch(
+      /<button class="chip" type="button" [^>]*&quot;grok-4\.7&quot;,&quot;on&quot;:true\}'>Grok 4\.7<\/button>/,
+    );
   });
 });
