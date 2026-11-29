@@ -1371,6 +1371,31 @@ const countTokensRejectedBetas = new Set<string>();
 const REJECTED_BETA_RE = /Unexpected value\(s\) (.+?) for the `anthropic-beta` header/;
 const SAFE_ERROR_TOKEN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 
+/** `fetch` reports every network failure as "fetch failed" and keeps the reason
+ *  (DNS, connect timeout, reset, TLS) on `cause`. Returns safe codes only, or
+ *  error names where there is no code: cause messages are never included. */
+function upstreamCauseCodes(error: unknown): string[] {
+  const codes = new Set<string>();
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 3 || typeof value !== 'object' || value === null) return;
+    const { code, name, cause, errors } = value as {
+      code?: unknown; name?: unknown; cause?: unknown; errors?: unknown;
+    };
+    // A multi-address connect failure carries one error per address tried.
+    if (Array.isArray(errors) && errors.length > 0) {
+      for (const inner of errors.slice(0, 8)) visit(inner, depth + 1);
+      return;
+    }
+    const token = [code, name === 'Error' ? undefined : name].find(
+      (t): t is string => typeof t === 'string' && SAFE_ERROR_TOKEN_RE.test(t),
+    );
+    if (token) codes.add(token);
+    visit(cause, depth + 1);
+  };
+  visit((error as { cause?: unknown } | null | undefined)?.cause, 0);
+  return [...codes];
+}
+
 /** Extract the beta names a count_tokens 400 complained about (backtick-quoted). */
 export function parseRejectedBetas(errorBody: string): string[] {
   let msg = errorBody;
@@ -2403,7 +2428,9 @@ let responseContentType: string | undefined;
           headers: { 'content-type': 'application/json' },
         });
       }
-      fire(502, info, `upstream_error: ${(e as Error).message}`);
+      const codes = upstreamCauseCodes(e);
+      const causeTag = codes.length > 0 ? ` (${codes.join(', ')})` : '';
+      fire(502, info, `upstream_error: ${(e as Error).message}${causeTag}`);
       return new Response(JSON.stringify({ error: 'pxpipe upstream unreachable' }), {
         status: 502,
         headers: { 'content-type': 'application/json' },

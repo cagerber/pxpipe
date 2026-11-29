@@ -1419,8 +1419,11 @@ async function main(): Promise<void> {
       }
       if (e.firstByteMs !== undefined) timingParts.push(`fb=${e.firstByteMs}ms`);
       const timing = timingParts.join(' ');
+      // Only the fixed "fetch failed" text plus cause codes reaches this log;
+      // other error messages can carry upstream URLs and stay in events.jsonl.
+      const errorTag = e.error?.startsWith('upstream_error: fetch failed') ? ` ${e.error}` : '';
       console.log(
-        `[${new Date().toISOString()}] ${e.method} ${e.path} → ${e.status} (${timing}) ${tag}${usageTag}`,
+        `[${new Date().toISOString()}] ${e.method} ${e.path} → ${e.status} (${timing}) ${tag}${usageTag}${errorTag}`,
       );
 
       // Upstream error bodies are present only under PXPIPE_DEBUG_CAPTURE_4XX;
