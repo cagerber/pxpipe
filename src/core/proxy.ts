@@ -50,6 +50,11 @@ export interface ProxyConfig {
   openAIApiKey?: string;
   /** Google API base for Gemini / CloudCode inference, no trailing slash. */
   googleUpstream?: string;
+  /** Cursor gateway base for the proprietary aiserver.v1 surface, no trailing
+   *  slash. Requests on this surface are forwarded VERBATIM — pxpipe does not
+   *  speak it, so there is nothing to compress; routing it here only makes the
+   *  usage visible in the dashboard and events. */
+  cursorUpstream?: string;
   /** Cloudflare's OpenAI-compatible Chat Completions endpoint and bearer key. */
   cloudflareUpstream?: string;
   cloudflareApiKey?: string;
@@ -1625,6 +1630,45 @@ function stripTrailingSlashes(str: string): string {
   return str.slice(0, end);
 }
 
+/** Cursor's gateway family, and the path prefix every Cursor ConnectRPC
+ *  service call carries (`/aiserver.v1.DashboardService/GetMe`,
+ *  `/aiserver.v1.ChatService/…`). Forwarding these verbatim is all pxpipe can
+ *  do: the bodies are protobuf, not one of the JSON API shapes pxpipe
+ *  transforms, and there is no image-injection seam on this surface.
+ *
+ *  Hosts observed in the wild (2026.11.x CLI): api2.cursor.sh carries auth and
+ *  the control plane, agentn.global.api5.cursor.sh carries model inference —
+ *  so the passthrough must preserve the request's own host rather than pin one
+ *  gateway. */
+export const DEFAULT_CURSOR_UPSTREAM = 'https://api2.cursor.sh';
+export const CURSOR_PATH_PREFIX = '/aiserver.v1.';
+
+export function resolveCursorUpstream(config: ProxyConfig): string {
+  return stripTrailingSlashes((config.cursorUpstream ?? DEFAULT_CURSOR_UPSTREAM).trim());
+}
+
+export function isCursorShHost(host: string): boolean {
+  const h = host.toLowerCase();
+  return h === 'cursor.sh' || h.endsWith('.cursor.sh');
+}
+
+/**
+ * Should this request be forwarded verbatim to Cursor's gateway? True for
+ * anything addressed to a cursor.sh host (warp absolute-form) and for any
+ * `aiserver.v1.*` path (direct mode). Never true for a shape pxpipe actually
+ * transforms — those keep their own upstreams no matter what host they arrive
+ * under.
+ */
+export function isCursorPassthroughRequest(
+  url: URL,
+  shape: { isMessages: boolean; isOpenAIChat: boolean; isOpenAIResponses: boolean; isGoogle: boolean },
+): boolean {
+  if (shape.isMessages || shape.isOpenAIChat || shape.isOpenAIResponses || shape.isGoogle) {
+    return false;
+  }
+  return isCursorShHost(url.host) || url.pathname.startsWith(CURSOR_PATH_PREFIX);
+}
+
 function resolveGoogleUpstream(
   req: Request,
   pathname: string,
@@ -1882,7 +1926,23 @@ let responseContentType: string | undefined;
       config.openAIApiKey !== undefined,
     );
     const googleUpstream = resolveGoogleUpstream(req, url.pathname, passthroughUpstream, config);
-    const upstreamBase = isGoogleRoute
+    const cursorUpstream = resolveCursorUpstream(config);
+    const isCursorPassthrough = isCursorPassthroughRequest(url, {
+      isMessages,
+      isOpenAIChat,
+      isOpenAIResponses,
+      isGoogle,
+    });
+    // Warp sends absolute-form requests, so url.host is the gateway the agent
+    // actually addressed (api2.cursor.sh for the control plane,
+    // agentn.global.api5.cursor.sh for inference). Preserve it: the two
+    // surfaces are different deployments and pinning one would misroute the
+    // other. Direct mode (no warp) has only the proxy's own host, so it falls
+    // back to the configured cursor upstream.
+    const cursorTarget = isCursorShHost(url.host) ? `https://${url.host}` : cursorUpstream;
+    const upstreamBase = isCursorPassthrough
+      ? cursorTarget
+      : isGoogleRoute
       ? googleUpstream
       : url.pathname.startsWith('/openai/')
         ? openAIPassthroughUpstream

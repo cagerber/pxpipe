@@ -47,7 +47,7 @@ export interface WarpRuntime {
  * keeps the agent's client-side gates satisfied.
  */
 function defaultRoutes(port: number): Route[] {
-  return [
+  const routes: Route[] = [
     parseRoute(`api.anthropic.com/v1/messages*=http://127.0.0.1:${port}`),
     parseRoute(`daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent*=http://127.0.0.1:${port}`),
     parseRoute(`daily-cloudcode-pa.googleapis.com/v1internal:generateContent*=http://127.0.0.1:${port}`),
@@ -56,6 +56,18 @@ function defaultRoutes(port: number): Route[] {
     parseRoute(`generativelanguage.googleapis.com/v1/models/*:streamGenerateContent*=http://127.0.0.1:${port}`),
     parseRoute(`generativelanguage.googleapis.com/v1/models/*:generateContent*=http://127.0.0.1:${port}`),
   ];
+  // Cursor's control-plane host (auth, models, config) — HTTP/1.1-safe, so it
+  // can divert through pxpipe and show in the dashboard. The model-inference
+  // host (agentn.global.api5.cursor.sh) is deliberately NOT routed: it speaks
+  // gRPC over HTTP/2, and pxpipe is an HTTP/1.1 server — diverting it fails
+  // the TLS handshake with "tlsv1 alert no application protocol" (ALPN 120)
+  // and cursor-agent cannot run inference at all. Inference stays on the plain
+  // tunnel: it works, it is just invisible to pxpipe. Opt out of the api2
+  // diversion entirely with PXPIPE_WARP_CURSOR=0.
+  if (process.env.PXPIPE_WARP_CURSOR !== '0') {
+    routes.push(parseRoute(`api2.cursor.sh/*=http://127.0.0.1:${port}`));
+  }
+  return routes;
 }
 
 export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {

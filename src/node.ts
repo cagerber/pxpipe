@@ -55,6 +55,9 @@ interface RuntimeConfig {
   openAIUpstream: string;
   openAIApiKey?: string;
   googleUpstream?: string;
+  /** Cursor gateway base; default https://api2.cursor.sh. aiserver.v1 traffic
+   *  is forwarded verbatim (visible in the dashboard, never compressed). */
+  cursorUpstream?: string;
   /** Independent Cloudflare OpenAI-compatible endpoint. */
   cloudflareUpstream?: string;
   cloudflareApiKey?: string;
@@ -239,6 +242,7 @@ function parseCli(argv: string[]): RuntimeConfig {
     openAIUpstream: process.env.OPENAI_UPSTREAM ?? sharedUpstream ?? 'https://api.openai.com',
     openAIApiKey: process.env.OPENAI_API_KEY,
     googleUpstream: process.env.GOOGLE_UPSTREAM,
+    cursorUpstream: process.env.PXPIPE_CURSOR_UPSTREAM,
     cloudflareUpstream,
     cloudflareApiKey: cfToken,
     openAIModels: parseModels(process.env.OPENAI_MODELS),
@@ -319,6 +323,9 @@ Environment:
   OPENAI_UPSTREAM         OpenAI API base; overrides PXPIPE_UPSTREAM
                            (default https://api.openai.com)
   OPENAI_API_KEY          optional OpenAI key override; otherwise forwarded
+  PXPIPE_CURSOR_UPSTREAM  Cursor gateway base; default https://api2.cursor.sh.
+                          aiserver.v1 traffic is forwarded verbatim — visible in
+                          the dashboard and events, never compressed.
   OPENAI_MODELS           comma-separated exact model ids routed to OpenAI
                           Responses
   CLOUDFLARE_MODELS       comma-separated exact model ids routed to Cloudflare
@@ -1341,6 +1348,7 @@ async function main(): Promise<void> {
     openAIUpstream: opts.openAIUpstream,
     openAIApiKey: opts.openAIApiKey,
     googleUpstream: opts.googleUpstream,
+    cursorUpstream: opts.cursorUpstream,
     cloudflareUpstream: opts.cloudflareUpstream,
     cloudflareApiKey: opts.cloudflareApiKey,
     openAIModels: opts.openAIModels,
