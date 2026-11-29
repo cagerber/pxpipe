@@ -14,6 +14,7 @@
 import * as fs from 'node:fs';
 import * as readline from 'node:readline';
 import type { TrackEvent } from './core/tracker.js';
+import { computeThreadDeltaSavings } from './core/baseline.js';
 
 // ---- pure aggregator ------------------------------------------------------
 
@@ -161,6 +162,21 @@ export function fold(s: Summary, ev: TrackEvent): Summary {
       (ev.cache_create_tokens ?? 0) +
       (ev.cache_read_tokens ?? 0);
     s.baselineMeasuredEvents++;
+  } else if (ev.compressed === true) {
+    // Thread continues are 'partial' above; pair their two delta probes instead.
+    const actual =
+      (ev.input_tokens ?? 0) + (ev.cache_create_tokens ?? 0) + (ev.cache_read_tokens ?? 0);
+    const delta = computeThreadDeltaSavings(
+      baseline,
+      ev.thread_forwarded_tokens,
+      ev.input_tokens ?? 0,
+      ev.cache_create_tokens ?? 0,
+    );
+    if (delta) {
+      s.baselineTokensTotal += actual + delta.savedTokens;
+      s.measuredActualTokensTotal += actual;
+      s.baselineMeasuredEvents++;
+    }
   }
 
   if (ev.cwd) {

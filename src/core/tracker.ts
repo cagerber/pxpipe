@@ -193,6 +193,8 @@ export interface TrackEvent {
   /** Server-side thread continuation: the body (and so baseline_tokens) is the delta only,
    *  while provider usage includes the server-held thread. Probe status is 'partial'. */
   thread_continue?: boolean;
+  /** count_tokens of the transformed delta on a compressed thread continue. */
+  thread_forwarded_tokens?: number;
 
   // Errors:
   error?: string;
@@ -373,6 +375,9 @@ export function toTrackEvent(ev: ProxyEvent): TrackEvent {
       out.baseline_probe_error = info.baselineProbeError;
     }
     if (info.threadContinue) out.thread_continue = true;
+    if (info.threadForwardedTokens !== undefined) {
+      out.thread_forwarded_tokens = info.threadForwardedTokens;
+    }
   }
   if (env) {
     if (env.cwd) out.cwd = env.cwd;

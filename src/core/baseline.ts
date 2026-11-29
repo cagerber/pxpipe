@@ -225,3 +225,29 @@ export function computeActualInputEffWithCacheTier(
     + cc * cacheCreateRate(cc, cacheCreate5mTokens, cacheCreate1hTokens)
     + cr * CACHE_READ_RATE;
 }
+
+/**
+ * Savings for a compressed server-side thread continue. count_tokens sees only
+ * the delta, so it cannot give a full-request baseline. Probing the delta both
+ * before and after the transform gives a like-for-like difference. Those are
+ * new tokens, so they are priced at the rate this row paid for its new tokens
+ * (fresh input and cache writes). Later cache reads of the smaller thread are
+ * not credited. The result is negative when imaging made the delta larger.
+ * Returns undefined when either probe or the usage needed for pricing is absent.
+ */
+export function computeThreadDeltaSavings(
+  deltaTokens: number | undefined,
+  forwardedDeltaTokens: number | undefined,
+  inputTokens: number,
+  cc: number,
+  cc5m?: number,
+  cc1h?: number,
+): { savedTokens: number; savedInputEff: number } | undefined {
+  if (!(deltaTokens !== undefined && deltaTokens > 0)) return undefined;
+  if (!(forwardedDeltaTokens !== undefined && forwardedDeltaTokens > 0)) return undefined;
+  const newTokens = inputTokens + cc;
+  if (!(newTokens > 0)) return undefined;
+  const rate = (inputTokens + cc * cacheCreateRate(cc, cc5m, cc1h)) / newTokens;
+  const savedTokens = deltaTokens - forwardedDeltaTokens;
+  return { savedTokens, savedInputEff: savedTokens * rate };
+}

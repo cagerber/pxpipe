@@ -35,6 +35,7 @@ import type { ProxyEvent } from './core/proxy.js';
 import type { TrackEvent } from './core/tracker.js';
 import {
   computeActualInputEffWithCacheTier,
+  computeThreadDeltaSavings,
   computeBaselineInputEffWithCacheTier,
   deriveBaselineWarmth,
   type BaselineWarmthPrev,
@@ -827,6 +828,16 @@ export class DashboardState {
       baselineForRow = baseline ?? 0;
       cacheReadForRow = cr;
       warmForRow = warm; // server-observed cache read (cr>0)
+      const delta = compressed && haveUsage
+        ? computeThreadDeltaSavings(baseline, info?.threadForwardedTokens, inp, cc, cc5m, cc1h)
+        : undefined;
+      if (delta) {
+        haveBaseline = true;
+        creditSaving = true;
+        baselineInputEff = actualInputEff + delta.savedInputEff;
+        rawBaseline = rawActual + delta.savedTokens;
+        baselineForRow = rawBaseline;
+      }
     }
 
     // Record the request's transform breakdown for the Context Map panel. This
@@ -1180,6 +1191,16 @@ export class DashboardState {
         baselineForRow = baseline ?? 0;
         cacheReadForRow = cr;
         warmForRow = warmR;
+        const delta = compressed && haveUsage
+          ? computeThreadDeltaSavings(baseline, t.thread_forwarded_tokens, inp, cc, cc5m, cc1h)
+          : undefined;
+        if (delta) {
+          haveBaseline = true;
+          creditSaving = true;
+          baselineInputEff = actualInputEff + delta.savedInputEff;
+          rawBaseline = rawActual + delta.savedTokens;
+          baselineForRow = rawBaseline;
+        }
       }
       // Rebuild the Context Map breakdown so old rows keep their "Saved" value
       // and "Details" link after a restart. The PNG ring is in-memory and gone,
