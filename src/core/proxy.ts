@@ -1800,6 +1800,12 @@ let responseContentType: string | undefined;
       measurement?: OutputMeasurement,
       stopReason?: string,
     ): void => {
+      // Cursor control-plane passthrough is tunnel traffic wearing a proxy: no
+      // model, no context, no savings — and one cursor-agent launch emits ~19
+      // RPCs that would bury the dashboard's context view under GetMe noise.
+      // Tunnel semantics apply: record nothing. (Safe to reference here — fire
+      // is only ever invoked after the shape flags below are computed.)
+      if (isCursorPassthrough) return;
       const is4xx = status >= 400 && status < 500;
       // Gzip body lazily (only on 4xx). Async IIFE keeps fire() synchronous.
       const finalize = async (): Promise<void> => {
