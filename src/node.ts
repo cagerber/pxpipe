@@ -14,7 +14,9 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { isIP } from 'node:net';
 import { spawnSync } from 'node:child_process';
-import { createProxy, parseGatewayHeaders, resolveUpstreams, type ProxyConfig } from './core/proxy.js';
+import { createProxy, parseGatewayHeaders, resolveUpstreams, type ProxyConfig, type ProxyEvent } from './core/proxy.js';
+import type { SerializedCursorEvent } from './warp/cursor-h2.js';
+import { getAllowedModelBases } from './core/applicability.js';
 import {
   chatCompletionsUrl,
 } from './core/messages-chat-bridge.js';
@@ -569,14 +571,13 @@ async function writeWebResponse(res: Response, out: ServerResponse): Promise<voi
  *  POST is tiny JSON (a few hundred bytes). The cap is a defense against a
  *  pathological/malicious client; legitimate proxy traffic doesn't hit these
  *  routes. */
-async function readRequestBody(req: IncomingMessage): Promise<string> {
-  const MAX = 1024 * 1024;
+async function readRequestBody(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<string> {
   let bytes = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     const b = chunk as Buffer;
     bytes += b.byteLength;
-    if (bytes > MAX) throw new Error('request body too large');
+    if (bytes > maxBytes) throw new Error('request body too large');
     chunks.push(b);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -1482,6 +1483,52 @@ async function main(): Promise<void> {
         // Local dashboard routes — handled BEFORE the proxy so they never hit
         // api.anthropic.com (which would 404 them).
         const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+        // Internal loopback-only hooks for `pxpipe warp`'s Cursor HTTP/2 leg:
+        //  - GET  /_internal/cursor-config → live compression kill-switch state
+        //  - POST /_internal/cursor-event  → feed completed H2 turn into dashboard + events.jsonl
+        if (url.pathname === '/_internal/cursor-config' || url.pathname === '/_internal/cursor-event') {
+          if (!isLoopbackAddress(req.socket.remoteAddress) || !isLoopbackHostname(url.hostname)) {
+            await writeWebResponse(new Response('internal endpoint is loopback-only', { status: 403 }), res);
+            return;
+          }
+          if (url.pathname === '/_internal/cursor-config' && (req.method ?? 'GET') === 'GET') {
+            const payload = JSON.stringify({
+              enabled: !forcePassthrough && dashboard.getCompressionEnabled(),
+            models: getAllowedModelBases(),
+            });
+            await writeWebResponse(
+              new Response(payload, { status: 200, headers: { 'content-type': 'application/json' } }),
+              res,
+            );
+            return;
+          }
+          if (url.pathname === '/_internal/cursor-event' && req.method === 'POST') {
+            try {
+              const raw = await readRequestBody(req, 4 * 1024 * 1024);
+              const parsed = JSON.parse(raw) as SerializedCursorEvent;
+              if (parsed?.event && typeof parsed.event === 'object') {
+                const { info, ...rest } = parsed.event;
+                let restoredInfo: ProxyEvent['info'];
+                if (info) {
+                  const { imagePngsBase64, ...restInfo } = info;
+                  const pngs = Array.isArray(imagePngsBase64)
+                    ? imagePngsBase64.map((b64) => new Uint8Array(Buffer.from(b64, 'base64')))
+                    : undefined;
+                  restoredInfo = {
+                    ...restInfo,
+                    firstImagePng: pngs?.[0],
+                    imagePngs: pngs,
+                  };
+                }
+                await config.onRequest?.({ ...rest, info: restoredInfo });
+              }
+              await writeWebResponse(new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } }), res);
+            } catch {
+              await writeWebResponse(new Response('{"ok":false}', { status: 400, headers: { 'content-type': 'application/json' } }), res);
+            }
+            return;
+          }
+        }
         const route = dashboardPath(url.pathname);
         if (route) {
           if (!isLoopbackAddress(req.socket.remoteAddress) || !isLoopbackHostname(url.hostname)) {

@@ -109,6 +109,15 @@ function unqualifiedModelId(base: string): string | null {
 /** Membership test against the single allowed scope. Matches exact base or `-suffix`
  *  alias; [variant] tags stripped first. */
 function isAllowed(model: string | null | undefined): boolean {
+  return isModelInScope(model, allowedModelBases());
+}
+
+/** Membership test against an explicit scope, e.g. the daemon's live selection
+ *  as seen from the separate warp process. Same matching rules as the proxy. */
+export function isModelInScope(
+  model: string | null | undefined,
+  bases: readonly string[],
+): boolean {
   if (typeof model !== 'string') return false;
   const base = baseModelId(model).toLowerCase();
   // Never compress an id that would be priced with another provider's formula
@@ -116,7 +125,7 @@ function isAllowed(model: string | null | undefined): boolean {
   // Which ids those are is profile-table knowledge, not a rule maintained here.
   if (isMisresolvedModelId(base)) return false;
   const unqualified = unqualifiedModelId(base);
-  return allowedModelBases().some((b) => {
+  return bases.some((b) => {
     const target = b.toLowerCase();
     const hit = (id: string): boolean => id === target || id.startsWith(`${target}-`);
     return hit(base) || (unqualified !== null && hit(unqualified));

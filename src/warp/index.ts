@@ -56,14 +56,11 @@ function defaultRoutes(port: number): Route[] {
     parseRoute(`generativelanguage.googleapis.com/v1/models/*:streamGenerateContent*=http://127.0.0.1:${port}`),
     parseRoute(`generativelanguage.googleapis.com/v1/models/*:generateContent*=http://127.0.0.1:${port}`),
   ];
-  // Cursor's control-plane host (auth, models, config) — HTTP/1.1-safe, so it
-  // can divert through pxpipe and show in the dashboard. The model-inference
-  // host (agentn.global.api5.cursor.sh) is deliberately NOT routed: it speaks
-  // gRPC over HTTP/2, and pxpipe is an HTTP/1.1 server — diverting it fails
-  // the TLS handshake with "tlsv1 alert no application protocol" (ALPN 120)
-  // and cursor-agent cannot run inference at all. Inference stays on the plain
-  // tunnel: it works, it is just invisible to pxpipe. Opt out of the api2
-  // diversion entirely with PXPIPE_WARP_CURSOR=0.
+  // Cursor control-plane (api2.cursor.sh HTTP/1.1) and inference
+  // (*.api5.cursor.sh, api2.cursor.sh HTTP/2 Connect-RPC). HTTP/2 streams on
+  // /agent.v1.AgentService/Run are intercepted by warp's H2 MITM server; HTTP/1.1
+  // control-plane calls on api2 fall through to this route and forward verbatim.
+  // Opt out entirely with PXPIPE_WARP_CURSOR=0.
   if (process.env.PXPIPE_WARP_CURSOR !== '0') {
     routes.push(parseRoute(`api2.cursor.sh/*=http://127.0.0.1:${port}`));
   }
@@ -72,6 +69,7 @@ function defaultRoutes(port: number): Route[] {
 
 export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {
   const { port } = options;
+  const cursorEnabled = process.env.PXPIPE_WARP_CURSOR !== '0';
   // Explicit rules first: an operator route for a specific host:port must win
   // over anything built in.
   const routes = [
@@ -84,6 +82,7 @@ export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {
   const handlers = createWarpHandlers({
     routes,
     ca,
+    cursorH2: cursorEnabled ? { pxpipePort: port } : undefined,
     // The child inherits this terminal and Claude Code draws a full-screen TUI
     // over it, so anything written after the child starts corrupts the display.
     // Keep the line when stdout is redirected (piping, CI, debugging); stay
@@ -212,6 +211,7 @@ export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {
       childLive = false;
     });
     process.on('exit', () => {
+      handlers.close?.();
       if (childLive) child.kill('SIGTERM');
     });
     // A connection dying is not a warp failure. The upstream resets, the proxy
@@ -284,6 +284,11 @@ export function createWarpRuntime(options: WarpRuntimeOptions): WarpRuntime {
     // piping the agent's output gets the agent's bytes and nothing of ours.
     for (const route of routes) {
       console.error(`[pxpipe] warp route → ${route.pattern} → ${routeDestination(route)}`);
+    }
+    if (cursorEnabled) {
+      console.error(
+        `[pxpipe] warp h2 → api2.cursor.sh, *.api5.cursor.sh (/agent.v1.AgentService/Run) → h2-cursor-agent`,
+      );
     }
     console.error(`[pxpipe] warp CA → ${ca.certPath}`);
     if (ca.systemRootsPath) {
