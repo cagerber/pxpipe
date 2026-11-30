@@ -24,6 +24,12 @@ import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 
 import type { CertificateAuthority } from './ca.js';
+import {
+  createCursorH2Server,
+  isCursorH2Host,
+  type CursorH2Server,
+  type CursorH2ServerOptions,
+} from './cursor-h2.js';
 import { hostCouldMatch, matchRoute, rewriteUrl, type Route } from './route.js';
 
 /**
@@ -47,6 +53,11 @@ export interface WarpHandlerOptions {
   ca: CertificateAuthority;
   /** Called the first time each route diverts a request, for the log. */
   onDivert?: (host: string, path: string, target: string) => void;
+  /**
+   * When present, terminate HTTP/2 + HTTP/1.1 for Cursor Connect-RPC hosts
+   * (`api2.cursor.sh`, `*.api5.cursor.sh`) and compress `/agent.v1.AgentService/Run`.
+   */
+  cursorH2?: Omit<CursorH2ServerOptions, 'ca' | 'onHttp1Request' | 'onDivert'>;
 }
 
 export interface WarpHandlers {
@@ -54,6 +65,8 @@ export interface WarpHandlers {
   handleConnect: (req: IncomingMessage, socket: Socket, head: Buffer) => void;
   /** Call from the request handler for absolute-form request targets. */
   handleAbsoluteForm: (req: IncomingMessage, res: ServerResponse) => void;
+  /** Close any pooled upstream HTTP/2 sessions cleanly. */
+  close?: () => void;
 }
 
 /**
@@ -251,6 +264,15 @@ export function createWarpHandlers(options: WarpHandlerOptions): WarpHandlers {
   mitmServer.on('upgrade', handleUpgrade);
   mitmServer.on('clientError', (_err, socket) => socket.destroy());
 
+  const cursorH2: CursorH2Server | undefined = options.cursorH2
+    ? createCursorH2Server({
+        ca,
+        onHttp1Request: handleDecrypted,
+        onDivert,
+        ...options.cursorH2,
+      })
+    : undefined;
+
   const handleConnect = (req: IncomingMessage, clientSocket: Socket, head: Buffer): void => {
     clientSocket.setNoDelay?.(true);
     if (!isLoopbackAddress(req.socket.remoteAddress)) {
@@ -258,6 +280,14 @@ export function createWarpHandlers(options: WarpHandlerOptions): WarpHandlers {
       return;
     }
     const { host, port } = splitHostPort(req.url ?? '', '443');
+
+    if (cursorH2 && isCursorH2Host(host)) {
+      if (process.env.PXPIPE_CURSOR_DEBUG) console.error('[pxpipe cursor-h2] CONNECT', host, port);
+      clientSocket.write('HTTP/1.1 200 Connection established\r\n\r\n');
+      if (head?.length) clientSocket.unshift(head);
+      cursorH2.server.emit('connection', clientSocket);
+      return;
+    }
 
     if (!hostCouldMatch(routes, authority(host, port))) {
       const upstream = netConnect({ host, port: Number(port) }, () => {
@@ -311,5 +341,9 @@ export function createWarpHandlers(options: WarpHandlerOptions): WarpHandlers {
     forward(req, res, hostPort, target.pathname + target.search, target.origin);
   };
 
-  return { handleConnect, handleAbsoluteForm };
+  return {
+    handleConnect,
+    handleAbsoluteForm,
+    close: cursorH2 ? () => cursorH2.closeUpstreams() : undefined,
+  };
 }
